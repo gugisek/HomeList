@@ -22,10 +22,52 @@ if ($list == "archive"){
   $list_type = $row['list_type'];
   $list_shared = hl_list_is_shared($conn, $list_id);
 }
+// archiwum jednej zwykłej listy (?list=ID&view=archive) – z opcją „dodaj ponownie” (list_archive_body.php)
+$list_archive = $list != "archive" && $list_type == 'normal' && ($_GET['view'] ?? '') === 'archive';
 include_once '../../../scripts/sync/sync_lib.php';
 echo hl_sync_tag($conn, (int)$_SESSION['login_id'], $list == "archive" ? 'archive' : 'list:'.$list_id);
+if ($list_archive) {
+    define('HL_LIST_ARCHIVE_LIMIT', 500);
+    $stmt = $conn->prepare(
+        "SELECT e.id, e.title, e.description, e.link_url, e.status_id, e.done_date, d.name AS done_name
+         FROM list_elements e LEFT JOIN users d ON d.id = e.done_by
+         WHERE e.list_id = ? AND ((e.status_id = 2 AND e.done_date < DATE_SUB(NOW(), INTERVAL 1 DAY)) OR e.status_id = 4)
+         ORDER BY (e.done_date IS NULL), e.done_date DESC, e.id DESC LIMIT ".HL_LIST_ARCHIVE_LIMIT
+    );
+    $stmt->bind_param('i', $list_id);
+    $stmt->execute();
+    $la_rows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    $stmt->close();
+    // co już czeka na liście (oczekuje / w trakcie) – tego nie proponujemy drugi raz
+    $la_active = [];
+    $stmt = $conn->prepare('SELECT title FROM list_elements WHERE list_id = ? AND status_id IN (1, 3)');
+    $stmt->bind_param('i', $list_id);
+    $stmt->execute();
+    foreach ($stmt->get_result()->fetch_all(MYSQLI_ASSOC) as $active) $la_active[mb_strtolower(trim($active['title']), 'UTF-8')] = true;
+    $stmt->close();
+}
 ?>
 <section id="sticky_nav_body" data-aos="fade-up" data-aos-delay="100" class="sticky top-0 z-[1] pt-6 bg-gradient-to-b -mx-4 px-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 from-[#fdfdfd] via-[#fdfdfd]/70 via-70% to-white/0 dark:from-[#3d3d3d] dark:via-[#3d3d3d]/70 dark:to-[#3d3d3d]/0">
+    <?php if ($list_archive): ?>
+    <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-1 min-w-0">
+            <button type="button" onclick="openDetailTab('todo', 'list=<?=$list_id?>')" title="Wróć do listy" class="hl-icon-btn -ml-2.5"><?=hl_icon('left', '', '2')?></button>
+            <div class="min-w-0">
+                <p class="text-xs font-medium text-gray-400 truncate"><?=$list_full_name?></p>
+                <h1 class="font-medium text-2xl leading-tight text-black dark:text-white font-[poppins] truncate">Archiwum</h1>
+            </div>
+        </div>
+        <span class="flex-none grid place-items-center size-11 rounded-full text-amber-500 bg-amber-400/10"><?=hl_icon('archive', 'size-6')?></span>
+    </div>
+    <?php if (count($la_rows) >= 6): ?>
+    <div class="hl-input-wrap mt-4">
+        <input id="la_search" type="text" inputmode="search" enterkeyhint="search" class="peer hl-input !pl-11" placeholder="Szukaj w archiwum listy…" autocomplete="off" oninput="laFilter()">
+        <span class="pointer-events-none absolute inset-y-0 left-4 flex items-center text-gray-400"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg></span>
+        <?php /* bez atrybutu hidden przełączanego w JS – hlMorphTab podmienia nagłówek, gdy jego HTML się różni */ ?>
+        <button type="button" class="hl-input-clear peer-placeholder-shown:!hidden" onclick="var i = document.getElementById('la_search'); i.value = ''; laFilter(); i.focus();" aria-label="Wyczyść"><?=hl_icon('x', '', '2')?></button>
+    </div>
+    <?php endif; ?>
+    <?php else: ?>
     <div class="flex items-center justify-between">
         <?php if ($list == "archive"): ?>
         <div class="flex items-center gap-3 min-w-0 text-gray-400">
@@ -58,12 +100,20 @@ echo hl_sync_tag($conn, (int)$_SESSION['login_id'], $list == "archive" ? 'archiv
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.2" stroke="currentColor" class="size-4 flex-none -ml-1 text-gray-300 dark:text-gray-500 group-hover:text-gray-500 dark:group-hover:text-gray-300 group-hover:translate-y-0.5 duration-150"><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg>
             <?php endif; ?>
         </div>
-        <div onclick="hlPrimeKeyboard();openPopupElementAdd('<?=$list_id?>')" title="Dodaj zadanie" class="<?php if($list == "archive"){echo 'hidden ';}?>hl-icon-btn">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-6">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-            </svg>
+        <div class="flex items-center gap-0.5 flex-none">
+            <?php if ($list != "archive" && $list_type == 'normal'): ?>
+            <div onclick="openDetailTab('todo', 'list=<?=$list_id?>&view=archive')" role="button" title="Archiwum listy" class="hl-icon-btn">
+                <?=hl_icon('archive', '', '1.8')?>
+            </div>
+            <?php endif; ?>
+            <div onclick="hlPrimeKeyboard();openPopupElementAdd('<?=$list_id?>')" title="Dodaj zadanie" class="<?php if($list == "archive"){echo 'hidden ';}?>hl-icon-btn">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="size-6">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                </svg>
+            </div>
         </div>
     </div>
+    <?php endif; ?>
 </section>
 
 <section class="mt-2" data-aos="fade-right" data-aos-delay="150">
@@ -123,6 +173,8 @@ echo hl_sync_tag($conn, (int)$_SESSION['login_id'], $list == "archive" ? 'archiv
               </li>';
       }
       
+    }else if($list_archive){
+      include 'list_archive_body.php';
     }else if($list_type == "routine"){
       include 'routines_body.php';
     }else{
@@ -281,6 +333,47 @@ function archToggle(btn) {
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     btn.querySelector('.arch-chevron').classList.toggle('rotate-90', open);
 }
+
+// archiwum listy: „dodaj ponownie” = nowe zadanie z tym samym tytułem, opisem i linkiem
+function laReadd(id, btn) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    var data = new FormData();
+    data.append('id', id);
+    hlPost('scripts/dashboard/readd.php', data).then(function (res) {
+        var ok = false;
+        res.forEach(function (r) { showAlert(r.status, r.message); if (r.status === 'success') ok = true; });
+        if (!ok) { btn.disabled = false; return; }
+        btn.innerHTML = '<?=hl_icon('check', 'size-4 flex-none', '2.5')?><span>Dodano</span>';
+        btn.classList.add('!bg-green-400', '!text-white');
+        refreshCurrentTab();
+    }).catch(function () { btn.disabled = false; showAlert('error', 'Nie udało się dodać zadania'); });
+}
+
+// szukanie w archiwum listy (bez polskich znaków i wielkości liter)
+function laNorm(s) { return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l'); }
+function laFilter() {
+    var input = document.getElementById('la_search');
+    var list = document.getElementById('hl_morph_list');
+    if (!list) return;
+    var q = input ? laNorm(input.value.trim()) : '';
+    var days = {};
+    var any = false;
+    list.querySelectorAll('.la-item').forEach(function (li) {
+        var hit = !q || laNorm(li.dataset.title).indexOf(q) >= 0;
+        li.classList.toggle('hidden', !hit);
+        if (hit) { days[li.dataset.day] = true; any = true; }
+    });
+    list.querySelectorAll('.la-day').forEach(function (li) { li.classList.toggle('hidden', !days[li.dataset.day]); });
+    list.querySelectorAll('.la-freq').forEach(function (li) { li.classList.toggle('hidden', !!q); });
+    var none = list.querySelector('.la-none');
+    if (none) none.classList.toggle('hidden', any || !q);
+}
+// po odświeżeniu listy w miejscu (synchronizacja, dodanie) filtr zostaje
+(function () {
+    var list = document.getElementById('hl_morph_list');
+    if (list && document.getElementById('la_search')) new MutationObserver(laFilter).observe(list, { childList: true });
+})();
 </script>
 
 
